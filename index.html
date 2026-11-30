@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Boost</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.5 system-ui,sans-serif;background:#f6f7f5;color:#1b2420}
+.wrap{max-width:520px;margin:0 auto;padding:16px 16px 90px}
+header{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}
+h1{font-size:22px;margin:0 0 8px}
+.bal{font-weight:600;color:#0f5c45}
+label{display:block;font-size:14px;margin:14px 0 4px;color:#3d4640}
+input,select{width:100%;padding:12px;font:inherit;border:1px solid #c5cbc6;border-radius:8px;background:#fff}
+button{font:inherit;cursor:pointer}
+.go{width:100%;margin-top:18px;padding:13px;font-weight:600;color:#fff;background:#0f5c45;border:0;border-radius:8px}
+.go:disabled{opacity:.5}
+.sm{padding:8px 12px;border-radius:6px;border:1px solid #0f5c45;background:#fff;color:#0f5c45}
+.sm.red{border-color:#b3261e;color:#b3261e}
+.link{background:none;border:0;color:#0f5c45;padding:0}
+.seg{display:flex;background:#e4e7e3;border-radius:8px;padding:3px}
+.seg button{flex:1;padding:10px;border:0;border-radius:6px;background:none;font-weight:600;color:#3d4640}
+.seg button.on{background:#0f5c45;color:#fff}
+.card{border:1px solid #c5cbc6;background:#fff;border-radius:8px;padding:12px;margin-top:8px}
+.card.on{border:2px solid #0f5c45;padding:11px}
+.muted{color:#6b756f;font-size:13px;word-break:break-all}
+.row{padding:12px 0;border-bottom:1px solid #e4e7e3;display:flex;justify-content:space-between;gap:12px}
+.err{color:#b3261e;margin-top:12px}.ok{color:#0f5c45;margin-top:12px}
+.tabs{position:fixed;bottom:0;left:0;right:0;display:flex;background:#fff;border-top:1px solid #d9ddd8}
+.tabs button{flex:1;padding:16px 4px;border:0;background:none;color:#5b655f}
+.tabs button.on{color:#0f5c45;font-weight:600}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.0/dist/umd/supabase.js"></script>
+<script>
+const SUPABASE_URL = "https://yxprqyaurqhftiikrlys.supabase.co";
+const SUPABASE_KEY = "sb_publishable_RMqRnX02WaEce6kbp82wtQ_HecKrOZS";
+const API = "https://boost-api-670n.onrender.com";
+const PLATFORMS = ["Facebook", "TikTok"];
+
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+const S = { session: null, profile: null, tab: "order", services: [], orders: [], deposits: [], pending: [], info: {}, msg: null, mode: "in" };
+const F = { platform: "Facebook", service: null, link: "", qty: "", amount: "", method: "MTN", phone: "", ref: "" };
+
+const $ = (id) => document.getElementById(id);
+const esc = (t) => String(t ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fmt = (n) => Number(n).toLocaleString() + " XAF";
+const say = (text, ok) => { S.msg = { text, ok }; };
+
+async function api(method, path, body) {
+  const { data } = await sb.auth.getSession();
+  const res = await fetch(API + path, {
+    method,
+    headers: { "Content-Type": "application/json", Authorization: "Bearer " + data.session.access_token },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(json.error || "Request failed");
+  return json;
+}
+
+async function load() {
+  const [sv, o, p, d, info] = await Promise.all([
+    sb.from("services").select("*").eq("active", true).in("platform", PLATFORMS),
+    sb.from("orders").select("*, services(name)").order("created_at", { ascending: false }).limit(50),
+    sb.from("profiles").select("balance, role").single(),
+    sb.from("deposit_requests").select("*").order("created_at", { ascending: false }).limit(20),
+    fetch(API + "/payment-info").then((r) => r.json()).catch(() => ({})),
+  ]);
+  S.services = sv.data || [];
+  S.orders = o.data || [];
+  S.profile = p.data || { balance: 0, role: "user" };
+  S.deposits = d.data || [];
+  S.info = info;
+  if (S.profile.role === "admin") {
+    try { S.pending = (await api("GET", "/admin/deposits")).deposits; } catch (e) { S.pending = []; }
+  }
+  render();
+}
+
+function authView() {
+  return `<div class="wrap"><h1>${S.mode === "in" ? "Log in" : "Create account"}</h1>
+  <label>Email</label><input id="em" type="email" autocapitalize="none">
+  <label>Password</label><input id="pw" type="password">
+  <button class="go" onclick="doAuth()">${S.mode === "in" ? "Log in" : "Sign up"}</button>
+  ${S.msg ? `<div class="${S.msg.ok ? "ok" : "err"}">${esc(S.msg.text)}</div>` : ""}
+  <p><button class="link" onclick="S.mode=S.mode==='in'?'up':'in';S.msg=null;render()">${S.mode === "in" ? "No account? Sign up" : "Have an account? Log in"}</button></p></div>`;
+}
+
+async function doAuth() {
+  const fn = S.mode === "in" ? "signInWithPassword" : "signUp";
+  const { error } = await sb.auth[fn]({ email: $("em").value.trim(), password: $("pw").value });
+  if (error) say(error.message, false);
+  else if (S.mode === "up") say("Check your email to confirm your account.", true);
+  render();
+}
+
+function orderView() {
+  const list = S.services.filter((x) => x.platform === F.platform);
+  const svc = S.services.find((x) => x.id === F.service);
+  return `<div class="seg">${PLATFORMS.map((p) => `<button class="${F.platform === p ? "on" : ""}" onclick="F.platform='${p}';F.service=null;render()">${p}</button>`).join("")}</div>
+  <label>Service</label>
+  ${list.length ? "" : '<div class="muted">No services for this platform yet.</div>'}
+  ${list.map((x) => `<div class="card ${F.service === x.id ? "on" : ""}" onclick="F.service=${x.id};render()"><b>${esc(x.name)}</b><div class="muted">${fmt(x.price_per_1000)} per 1,000 · ${x.min_qty} to ${x.max_qty}</div></div>`).join("")}
+  <label>Profile or page link</label><input value="${esc(F.link)}" oninput="F.link=this.value" placeholder="https://">
+  <label>Quantity</label><input type="number" inputmode="numeric" value="${esc(F.qty)}" oninput="F.qty=this.value;updTotal()">
+  <p id="total"><b>${totalText()}</b></p>
+  <button class="go" ${svc ? "" : "disabled"} onclick="placeOrder()">Place order</button>
+  ${S.msg ? `<div class="${S.msg.ok ? "ok" : "err"}">${esc(S.msg.text)}</div>` : ""}`;
+}
+
+function totalText() {
+  const svc = S.services.find((x) => x.id === F.service);
+  return svc && F.qty ? "Total: " + fmt(Math.ceil((Number(F.qty) / 1000) * svc.price_per_1000)) : "";
+}
+function updTotal() { $("total").innerHTML = "<b>" + totalText() + "</b>"; }
+
+async function placeOrder() {
+  try {
+    await api("POST", "/orders", { service_id: F.service, link: F.link, quantity: Number(F.qty) });
+    say("Order placed.", true);
+    F.link = ""; F.qty = "";
+    await load();
+  } catch (e) { say(e.message, false); render(); }
+}
+
+function walletView() {
+  const nums = [["MTN", S.info.mtn], ["Orange", S.info.orange]].filter((x) => x[1]);
+  return `<h1>${fmt(S.profile?.balance || 0)}</h1>
+  <div class="card"><b>Step 1: Send money</b>${nums.map((n) => `<div>${n[0]}: <b>${esc(n[1])}</b></div>`).join("") || '<div class="muted">Payment numbers not set.</div>'}
+  <div class="muted">Send from your MoMo or Orange Money, then keep the transaction ID from the SMS.</div></div>
+  <div class="card"><b>Step 2: Confirm your payment</b>
+  <label>Amount sent (XAF)</label><input type="number" inputmode="numeric" value="${esc(F.amount)}" oninput="F.amount=this.value">
+  <label>Network</label><select onchange="F.method=this.value"><option ${F.method === "MTN" ? "selected" : ""}>MTN</option><option ${F.method === "Orange" ? "selected" : ""}>Orange</option></select>
+  <label>Phone number you sent from</label><input type="tel" value="${esc(F.phone)}" oninput="F.phone=this.value">
+  <label>Transaction ID</label><input value="${esc(F.ref)}" oninput="F.ref=this.value">
+  <button class="go" onclick="sendDeposit()">Submit payment</button>
+  ${S.msg ? `<div class="${S.msg.ok ? "ok" : "err"}">${esc(S.msg.text)}</div>` : ""}</div>
+  <label>Your deposits</label>
+  ${S.deposits.map((d) => `<div class="row"><div>${fmt(d.amount)}<div class="muted">${esc(d.reference)}</div></div><div>${esc(d.status)}</div></div>`).join("") || '<div class="muted">None yet.</div>'}`;
+}
+
+async function sendDeposit() {
+  try {
+    await api("POST", "/deposit-requests", { amount: Number(F.amount), method: F.method, sender_phone: F.phone, reference: F.ref });
+    say("Submitted. Your balance is added once the payment is confirmed.", true);
+    F.amount = ""; F.phone = ""; F.ref = "";
+    await load();
+  } catch (e) { say(e.message, false); render(); }
+}
+
+function ordersView() {
+  return `<button class="sm" onclick="load()">Refresh</button>` +
+    (S.orders.map((o) => `<div class="row"><div><b>${esc(o.services?.name)} x ${o.quantity}</b><div class="muted">${esc(o.link)}</div></div><div style="text-align:right">${esc(o.status.replace("_", " "))}<div class="muted">${fmt(o.charge)}</div></div></div>`).join("") || '<p class="muted">No orders yet.</p>');
+}
+
+function adminView() {
+  return `<h1>Pending deposits</h1>` + (S.pending.map((d) => `<div class="card"><b>${fmt(d.amount)}</b> ${esc(d.method)}
+  <div class="muted">From ${esc(d.sender_phone)}<br>ID: ${esc(d.reference)}</div>
+  <div style="display:flex;gap:8px;margin-top:8px"><button class="sm" onclick="decide('${d.id}','approve')">Approve</button><button class="sm red" onclick="decide('${d.id}','reject')">Reject</button></div></div>`).join("") || '<p class="muted">Nothing pending.</p>');
+}
+
+async function decide(id, action) {
+  try { await api("POST", `/admin/deposits/${id}/${action}`); await load(); }
+  catch (e) { alert(e.message); }
+}
+
+function render() {
+  const app = $("app");
+  if (!S.session) { app.innerHTML = authView(); return; }
+  const tabs = [["order", "New order"], ["wallet", "Wallet"], ["orders", "Orders"]];
+  if (S.profile?.role === "admin") tabs.push(["admin", "Admin" + (S.pending.length ? " (" + S.pending.length + ")" : "")]);
+  const body = { order: orderView, wallet: walletView, orders: ordersView, admin: adminView }[S.tab]();
+  app.innerHTML = `<div class="wrap"><header><h1 style="margin:0">Boost</h1><span><span class="bal">${fmt(S.profile?.balance || 0)}</span> <button class="link" onclick="sb.auth.signOut()">Log out</button></span></header>${body}</div>
+  <div class="tabs">${tabs.map((t) => `<button class="${S.tab === t[0] ? "on" : ""}" onclick="S.tab='${t[0]}';S.msg=null;render()">${t[1]}</button>`).join("")}</div>`;
+}
+
+sb.auth.onAuthStateChange((_e, session) => {
+  S.session = session;
+  if (session) load(); else render();
+});
+sb.auth.getSession().then(({ data }) => { S.session = data.session; if (data.session) load(); else render(); });
+</script>
+</body>
+</html>
